@@ -112,6 +112,27 @@ The login script is a separate entrypoint that runs interactively in Terminal. P
 - **Compare tool.** "How did this week compare to last week" requires the model to make 14 calls and reason. A `compare_periods(this_start, this_end, last_start, last_end)` tool that returns a delta would be more elegant.
 - **Tests.** This has zero. For a portfolio piece I'd add at least a smoke test that the server starts and registers the right tools, using MCP's in-memory transport.
 
+## v0.2 verification notes
+
+- **2026-05-10 — `setup_interview.md` is well-formed markdown.** Visual
+  pass after the v0.2 onboarding redesign: HTML prerequisite-comment
+  block at the top is closed, all six numbered Step H2s present, the
+  4-backtick fence around the embedded `profile.md` template opens and
+  closes cleanly (4-backtick is needed only stylistically — the inner
+  template doesn't contain a 3-backtick fence, but it does contain
+  source markers that read more cleanly inside an explicit fence). No
+  orphan headings, no broken lists. Source-marker convention
+  (`[auto]` / `[user]` / `[default — refine]` / `[historical]`) appears
+  consistently in step 6 and matches `profile.example.md`.
+
+- **2026-05-10 — working tree drift caught at Task 3.** The repo-root
+  `setup_interview.md` was missing from the working tree at the start
+  of Task 3 (still tracked, showed as `deleted` in `git status`) — most
+  likely a stray drag-to-Desktop earlier in the session. `git checkout
+  HEAD -- setup_interview.md` restored it; HEAD content was already the
+  baseline-aware version from `d5dcf27`. Reinforces the post-Task-1
+  rule: always verify in the main tree before declaring a task done.
+
 ## What I'd tell someone building their first MCP
 
 1. Start with stdio. Don't over-engineer with HTTP transport for a personal tool.
