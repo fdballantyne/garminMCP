@@ -35,6 +35,7 @@ async def test_all_tools_registered(server_with_fake_client):
     names = await _list_tool_names(server_with_fake_client)
     expected = {
         "get_user_context",
+        "propose_profile_update",
         "get_recent_activities",
         "get_activity_by_date",
         "get_sleep",
@@ -125,6 +126,120 @@ async def test_get_user_context_returns_file_contents(monkeypatch, tmp_path, ser
     text = await _call(server_with_fake_client, "get_user_context")
     assert "Training Context — Test" in text
     assert "Phase: [user] base" in text
+
+
+# --- propose_profile_update --------------------------------------------------
+
+# A small profile fixture: two [auto] lines, one [user] line. Re-used across
+# the propose_profile_update tests below.
+_PROFILE_BEFORE = (
+    "# Training Context — Test\n"
+    "\n"
+    "## Personal baselines\n"
+    "- **Resting HR:** [auto] avg 55 bpm, range 48-63\n"
+    "- **HRV:** [auto] baseline 44 ms\n"
+    "\n"
+    "## Goals\n"
+    "- Primary: [user] sub-1:25 half by October\n"
+)
+
+
+def _seed_profile(monkeypatch, tmp_path, content):
+    """Helper: write content to a temp profile path and patch server.PROFILE_PATH."""
+    import server as srv
+    profile = tmp_path / "profile.md"
+    profile.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(srv, "PROFILE_PATH", profile)
+    return profile
+
+
+async def test_propose_refuses_when_auto_field_value_modified(
+    monkeypatch, tmp_path, server_with_fake_client
+):
+    profile = _seed_profile(monkeypatch, tmp_path, _PROFILE_BEFORE)
+    proposed = _PROFILE_BEFORE.replace(
+        "[auto] avg 55 bpm, range 48-63", "[auto] avg 60 bpm, range 50-70"
+    )
+
+    text = await _call(
+        server_with_fake_client,
+        "propose_profile_update",
+        {"reason": "user said RHR is up", "section": "Personal baselines", "proposed_content": proposed},
+    )
+    assert "Refused" in text
+    assert "garmin-mcp-baseline" in text
+    # No-write invariant: profile on disk is unchanged.
+    assert profile.read_text(encoding="utf-8") == _PROFILE_BEFORE
+
+
+async def test_propose_refuses_when_auto_field_removed(
+    monkeypatch, tmp_path, server_with_fake_client
+):
+    profile = _seed_profile(monkeypatch, tmp_path, _PROFILE_BEFORE)
+    proposed = "\n".join(
+        line for line in _PROFILE_BEFORE.splitlines() if "**HRV:**" not in line
+    ) + "\n"
+
+    text = await _call(
+        server_with_fake_client,
+        "propose_profile_update",
+        {"reason": "trying to drop HRV", "section": "Personal baselines", "proposed_content": proposed},
+    )
+    assert "Refused" in text
+    assert profile.read_text(encoding="utf-8") == _PROFILE_BEFORE
+
+
+async def test_propose_refuses_when_new_auto_line_added(
+    monkeypatch, tmp_path, server_with_fake_client
+):
+    profile = _seed_profile(monkeypatch, tmp_path, _PROFILE_BEFORE)
+    proposed = _PROFILE_BEFORE + "- **VO2 max:** [auto] 57\n"
+
+    text = await _call(
+        server_with_fake_client,
+        "propose_profile_update",
+        {"reason": "trying to inject auto", "section": "Personal baselines", "proposed_content": proposed},
+    )
+    assert "Refused" in text
+    assert profile.read_text(encoding="utf-8") == _PROFILE_BEFORE
+
+
+async def test_propose_accepts_user_field_change(
+    monkeypatch, tmp_path, server_with_fake_client
+):
+    profile = _seed_profile(monkeypatch, tmp_path, _PROFILE_BEFORE)
+    proposed = _PROFILE_BEFORE.replace(
+        "[user] sub-1:25 half by October", "[user] sub-1:22 half by October"
+    )
+
+    text = await _call(
+        server_with_fake_client,
+        "propose_profile_update",
+        {"reason": "user bumped goal to 1:22", "section": "Goals", "proposed_content": proposed},
+    )
+    assert "Refused" not in text
+    assert "Proposed profile update" in text
+    assert "section: Goals" in text
+    assert "user bumped goal to 1:22" in text
+    assert "garmin-mcp-apply" in text
+    assert "[user] sub-1:22 half by October" in text
+    # No-write invariant.
+    assert profile.read_text(encoding="utf-8") == _PROFILE_BEFORE
+
+
+async def test_propose_returns_helpful_message_when_no_profile(
+    monkeypatch, tmp_path, server_with_fake_client
+):
+    import server as srv
+    monkeypatch.setattr(srv, "PROFILE_PATH", tmp_path / "missing.md")
+
+    text = await _call(
+        server_with_fake_client,
+        "propose_profile_update",
+        {"reason": "anything", "section": "Goals", "proposed_content": "# x\n"},
+    )
+    assert "No profile to update" in text
+    assert "setup_interview.md" in text
 
 
 async def test_tool_returns_error_string_on_api_failure(server_with_fake_client, fake_garmin):

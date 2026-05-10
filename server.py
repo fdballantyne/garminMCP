@@ -117,6 +117,64 @@ def get_user_context() -> str:
     return PROFILE_PATH.read_text(encoding="utf-8")
 
 
+def _auto_lines(content: str) -> set[str]:
+    """Set of stripped lines containing the [auto] source marker."""
+    return {line.strip() for line in content.splitlines() if "[auto]" in line}
+
+
+@mcp.tool()
+def propose_profile_update(reason: str, section: str, proposed_content: str) -> str:
+    """
+    Propose a full-file rewrite of the user's training profile after a
+    conversation reveals a *durable* change to a user-owned field — new goal,
+    phase change, updated training rules, injury, coaching-preference shift.
+    NOT for transient state ("had a bad night's sleep"). NOT for [auto] fields:
+    those refresh by re-running `garmin-mcp-baseline`, not by hand-editing.
+
+    This tool does not write to disk. It returns the proposed content for the
+    user to review and apply themselves via `garmin-mcp-apply` (which creates
+    a `.bak` so the change is reversible).
+
+    Args:
+        reason: Short justification for the update (one sentence — what in the
+            conversation triggered this).
+        section: Which profile section is changing (e.g. "Goals",
+            "How I want to be coached"). Descriptive only.
+        proposed_content: The full new profile.md content. Must preserve every
+            [auto] line from the current profile verbatim — the tool refuses
+            otherwise and points at `garmin-mcp-baseline`.
+    """
+    if not PROFILE_PATH.exists():
+        return (
+            "No profile to update. Run the setup interview "
+            "(paste setup_interview.md into a Claude conversation) or copy "
+            "profile.example.md to ~/.garmin-mcp/profile.md and edit, "
+            "then propose updates against that."
+        )
+
+    current = PROFILE_PATH.read_text(encoding="utf-8")
+    if _auto_lines(current) != _auto_lines(proposed_content):
+        return (
+            "Refused: the proposed update changes one or more [auto] fields. "
+            "Auto-derived values (resting HR, HRV, sleep, weekly volume, etc.) "
+            "are owned by `garmin-mcp-baseline` — re-run that to refresh them, "
+            "don't hand-edit. [user], [default — refine], and [historical] "
+            "fields are fair game."
+        )
+
+    return (
+        f"Proposed profile update — section: {section}\n"
+        f"Reason: {reason}\n\n"
+        "Review the content below. To apply, save it to a file and run "
+        "`garmin-mcp-apply <file>`, or pipe it directly: "
+        "`pbpaste | garmin-mcp-apply` (macOS). The current profile will be "
+        "backed up to `~/.garmin-mcp/profile.md.bak` before being overwritten.\n\n"
+        "----- BEGIN PROPOSED PROFILE -----\n"
+        f"{proposed_content}\n"
+        "----- END PROPOSED PROFILE -----"
+    )
+
+
 @mcp.tool()
 def get_recent_activities(limit: int = 5) -> str:
     """
