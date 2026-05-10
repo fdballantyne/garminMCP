@@ -84,6 +84,7 @@ Restart Claude Desktop. You should see "garmin" listed in the tool selector.
 |---|---|
 | `get_user_context` | Reads your training profile (`~/.garmin-mcp/profile.md`). Claude is instructed to call this first in any analytical conversation. |
 | `get_baseline` | Reads your auto-derived baselines (`~/.garmin-mcp/baseline.json`) — RHR, HRV, sleep, training volume, fitness markers, edge-case flags. Pair with `get_user_context` for full context. |
+| `create_initial_profile` | Writes the initial `profile.md` at the end of the setup interview. One-shot: refuses if a profile already exists. |
 | `propose_profile_update` | Proposes a profile rewrite when conversation reveals a durable change. Refuses to touch `[auto]` fields. Returns content for review; does not write. |
 | `get_recent_activities` | Last N activities (default 5) |
 | `get_activity_by_date` | All activities on a given date |
@@ -139,7 +140,7 @@ For commercial / production use, register for the [Garmin Health API](https://de
 Three files do the work:
 
 - `garmin_mcp/auth.py` — one-off interactive login. Run once, writes token file.
-- `garmin_mcp/server.py` — the MCP server. Reads cached token, exposes ~7 tools.
+- `garmin_mcp/server.py` — the MCP server. Reads cached token, exposes 11 tools.
 - `garmin_mcp/formatters.py` — turns Garmin's massive JSON blobs into compact, LLM-friendly summaries. The single biggest quality lever.
 
 See [`docs/BUILD_LOG.md`](docs/BUILD_LOG.md) for the build narrative — design decisions, gotchas, and what I learned about MCP along the way.

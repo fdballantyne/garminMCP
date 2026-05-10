@@ -125,6 +125,22 @@ The login script is a separate entrypoint that runs interactively in Terminal. P
   (`[auto]` / `[user]` / `[default — refine]` / `[historical]`) appears
   consistently in step 6 and matches `profile.example.md`.
 
+- **2026-05-11 — `create_initial_profile()` breaks the no-write rule on
+  purpose, once.** The original v0.2 plan was strict: no MCP tool ever
+  writes to `~/.garmin-mcp/profile.md`; all changes route through
+  `propose_profile_update()` → `garmin-mcp-apply` so the user has a
+  review step and a `.bak`. That's still the right shape *for updates* —
+  silent overwrites of a profile the user spent weeks tuning would be a
+  trust disaster. But for *initial* creation the same rule produced a
+  three-step ceremony (Claude prints markdown → user copies → runs
+  `garmin-mcp-apply`) where the safety story doesn't actually apply: the
+  user has just reviewed every field with Claude during the interview
+  itself, and there's no prior file to clobber. So the new tool writes
+  directly, but only when the file is absent — the existence check is
+  what preserves the safety property. Two different lifecycle stages,
+  two different invariants: write-once for creation, propose-then-apply
+  for modification.
+
 - **2026-05-10 — working tree drift caught at Task 3.** The repo-root
   `setup_interview.md` was missing from the working tree at the start
   of Task 3 (still tracked, showed as `deleted` in `git status`) — most

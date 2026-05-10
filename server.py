@@ -154,6 +154,53 @@ def _auto_lines(content: str) -> set[str]:
 
 
 @mcp.tool()
+def create_initial_profile(content: str) -> str:
+    """
+    Write the *initial* `~/.garmin-mcp/profile.md` directly from a first-run
+    setup interview. One-shot only: refuses if a profile already exists, so
+    the propose → review → apply path remains the only way to *modify* an
+    existing profile.
+
+    Use this at the end of `setup_interview.md` Step 6 — the user has just
+    reviewed every field with you in the interview, so the apply step would
+    be friction without safety benefit. For any later edits, use
+    `propose_profile_update()` + `garmin-mcp-apply`.
+
+    Args:
+        content: The full profile.md content. Must be non-empty and contain
+            at least one top-level `# ` heading (the interview always emits
+            `# Training Context — <Name>` as its first line).
+
+    Returns a success message including a reminder to restart Claude Desktop
+    so `get_user_context()` picks up the new file. On already-exists, returns
+    a clear refusal pointing at the propose/apply path.
+    """
+    if not content.strip():
+        return "Refused: profile content is empty."
+    has_h1 = any(line.startswith("# ") for line in content.splitlines())
+    if not has_h1:
+        return (
+            "Refused: profile content has no top-level `# ` heading. "
+            "A profile starts with `# Training Context — <Name>`."
+        )
+
+    if PROFILE_PATH.exists():
+        return (
+            f"Profile already exists at {PROFILE_PATH}. Use "
+            "`propose_profile_update` + `garmin-mcp-apply` to modify it. "
+            "Delete the file manually if you really want to start fresh."
+        )
+
+    PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    PROFILE_PATH.write_text(content, encoding="utf-8")
+    return (
+        f"Saved to {PROFILE_PATH}. Restart Claude Desktop so "
+        "`get_user_context()` picks up the new file — your next conversation "
+        "will read it automatically."
+    )
+
+
+@mcp.tool()
 def propose_profile_update(reason: str, section: str, proposed_content: str) -> str:
     """
     Propose a full-file rewrite of the user's training profile after a

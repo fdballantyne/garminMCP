@@ -99,13 +99,21 @@ Once auto-derived data is confirmed/corrected, move to the things the watch can'
 
 **Length:** target 10-15 questions across the user-only section. Less if the user is terse, more if they elaborate. Don't drag.
 
-## Step 6: Output the profile
+## Step 6: Write the profile
 
-When you have enough signal, say:
+When you have enough signal, assemble a complete `profile.md` in your head (structured as below) and call `create_initial_profile(content=...)` with the full content as the single argument.
 
-> Got it. Here's your profile — save the entire block below to `~/.garmin-mcp/profile.md` (create the directory if it doesn't exist).
+**On success** — the tool returns "Saved to …" — say:
 
-Then output a complete `profile.md` in a single markdown code block, structured as below. **Important conventions:**
+> Saved. Restart Claude Desktop and your next conversation will read this.
+
+Don't paste the profile back at the user; they'll see it in the file.
+
+**On already-exists** — the tool returns "Profile already exists …" — fall back to outputting the full `profile.md` as a single markdown code block and tell the user it already exists at `~/.garmin-mcp/profile.md`; if they want to replace it, they should delete that file and re-run the interview, otherwise switch to `propose_profile_update` for incremental changes.
+
+**If `create_initial_profile` isn't available** in this surface (e.g. the user pasted this prompt into claude.ai instead of running it inside Claude Desktop with the MCP server wired up), fall back to the same markdown-block output and tell them to save the block manually to `~/.garmin-mcp/profile.md` (create the directory if it doesn't exist).
+
+**Important conventions** (apply to whichever path):
 
 - Mark every field with its source: `[auto]` for baseline-derived, `[user]` for stated, `[default — refine]` for proposed defaults the user accepted, `[historical]` for pre-break context.
 - Omit sections that don't apply (no strength benchmarks if they're not a lifter).
@@ -199,7 +207,7 @@ as needed; the rest of the profile is more durable.*
 specific focus this block, life situation. Mark [user].]
 ````
 
-After outputting, close with one sentence:
+If you took the markdown-block fallback path, close with one sentence:
 
 > Save that to `~/.garmin-mcp/profile.md`. From now on, every Claude conversation about your Garmin data will read it first.
 

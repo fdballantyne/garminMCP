@@ -36,6 +36,7 @@ async def test_all_tools_registered(server_with_fake_client):
     expected = {
         "get_user_context",
         "get_baseline",
+        "create_initial_profile",
         "propose_profile_update",
         "get_recent_activities",
         "get_activity_by_date",
@@ -163,6 +164,83 @@ async def test_get_baseline_returns_pretty_json(monkeypatch, tmp_path, server_wi
     assert text.startswith("{\n  \"a_first\":")
     assert "  \"flags\":" in text
     assert "  \"z_last\":" in text
+
+
+# --- create_initial_profile --------------------------------------------------
+
+_MIN_PROFILE = "# Training Context — Test\n\nPhase: [user] base\n"
+
+
+async def test_create_initial_writes_when_absent(monkeypatch, tmp_path, server_with_fake_client):
+    import server as srv
+    profile = tmp_path / "profile.md"
+    monkeypatch.setattr(srv, "PROFILE_PATH", profile)
+
+    text = await _call(
+        server_with_fake_client, "create_initial_profile", {"content": _MIN_PROFILE}
+    )
+    assert "Saved to" in text
+    assert "Restart Claude Desktop" in text
+    assert profile.read_text(encoding="utf-8") == _MIN_PROFILE
+
+
+async def test_create_initial_refuses_when_file_exists(
+    monkeypatch, tmp_path, server_with_fake_client
+):
+    import server as srv
+    profile = tmp_path / "profile.md"
+    existing = "# Existing\n\nDon't overwrite me.\n"
+    profile.write_text(existing, encoding="utf-8")
+    monkeypatch.setattr(srv, "PROFILE_PATH", profile)
+
+    text = await _call(
+        server_with_fake_client, "create_initial_profile", {"content": _MIN_PROFILE}
+    )
+    assert "already exists" in text
+    assert "propose_profile_update" in text
+    assert "garmin-mcp-apply" in text
+    # No-overwrite invariant.
+    assert profile.read_text(encoding="utf-8") == existing
+
+
+async def test_create_initial_creates_parent_dir(monkeypatch, tmp_path, server_with_fake_client):
+    import server as srv
+    nested = tmp_path / "does" / "not" / "exist" / "profile.md"
+    monkeypatch.setattr(srv, "PROFILE_PATH", nested)
+
+    text = await _call(
+        server_with_fake_client, "create_initial_profile", {"content": _MIN_PROFILE}
+    )
+    assert "Saved to" in text
+    assert nested.exists()
+    assert nested.read_text(encoding="utf-8") == _MIN_PROFILE
+
+
+async def test_create_initial_rejects_empty(monkeypatch, tmp_path, server_with_fake_client):
+    import server as srv
+    profile = tmp_path / "profile.md"
+    monkeypatch.setattr(srv, "PROFILE_PATH", profile)
+
+    text = await _call(server_with_fake_client, "create_initial_profile", {"content": "   \n"})
+    assert "Refused" in text
+    assert "empty" in text
+    assert not profile.exists()
+
+
+async def test_create_initial_rejects_no_h1(monkeypatch, tmp_path, server_with_fake_client):
+    import server as srv
+    profile = tmp_path / "profile.md"
+    monkeypatch.setattr(srv, "PROFILE_PATH", profile)
+
+    # Has content but no top-level `# ` heading (only `##`).
+    text = await _call(
+        server_with_fake_client,
+        "create_initial_profile",
+        {"content": "## Subheading only\n\nbody text\n"},
+    )
+    assert "Refused" in text
+    assert "# " in text  # mentions the required heading marker
+    assert not profile.exists()
 
 
 # --- propose_profile_update --------------------------------------------------
