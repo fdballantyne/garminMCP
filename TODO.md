@@ -46,31 +46,64 @@
   `garmin-mcp-apply` → diff applied with backup. Three steps, all
   reversible.
 
-- **`setup_interview` MCP prompt — first-run profile generator.** Solves
-  the blank-page problem: most users won't fill in `profile.example.md`
-  properly, but they will answer questions in a conversation. This is an
-  MCP **prompt** (the third primitive — alongside tools and resources),
-  so it surfaces in Claude Desktop as a slash command (e.g.
-  `/setup_interview`).
+- **`garmin-mcp-baseline` CLI script — auto-derives observable metrics.**
+  Prerequisite to `setup_interview`: don't ask users for what the watch
+  already knows. Runs after login, before the interview. Calls Garmin
+  endpoints over the last 7/30/90 days and computes:
 
-  When invoked, Claude conducts a structured but adaptive interview:
-  1. Athlete identity (open-ended, builds context)
-  2. Current training block (highest-leverage info)
-  3. Structured data — pace zones, baselines (skipping/simplifying for
-     less experienced users)
-  4. Red flags
-  5. Coaching preferences
+  - Resting HR average + range
+  - HRV baseline + balanced range (if device supports)
+  - Typical sleep duration + score range
+  - Recent training: weekly volume by activity type, session frequency,
+    longest run/ride, dominant zones
+  - VO2 max estimate if available
+  - Body battery typical peak/floor
+  - Stress avg
 
-  Adaptive: detects experience level early and adjusts question depth.
-  Beginner gets simpler zone questions; experienced runner gets HR +
-  pace + RPE.
+  Writes to `~/.garmin-mcp/baseline.json` with timestamps and confidence
+  indicators (e.g. `"low confidence: only 4 days of data in last 30"`).
 
-  Output: a complete filled-in profile.md content block, ready for the
-  user to save to `~/.garmin-mcp/profile.md` (or pipe into
-  `garmin-mcp-apply` for the full circle).
+  Edge cases to handle:
+  - Returning-from-break: if last activity > 60 days ago, set a flag so
+    downstream consumers know baselines are stale.
+  - Missing endpoints: older watches won't have HRV / VO2 max / readiness
+    — degrade gracefully, don't fail the whole baseline.
+  - Recency bias: compute multiple windows (7d / 30d / 90d) and surface
+    divergence between them so the interview can ask about it.
 
-  Update README setup flow to: install → login → run `/setup_interview`
-  → save profile → start training conversations.
+- **`setup_interview` MCP prompt — first-run profile generator (uses
+  baseline.json).** Solves the blank-page problem: most users won't fill
+  in `profile.example.md` properly, but they will answer questions in a
+  conversation. This is an MCP **prompt** (the third primitive —
+  alongside tools and resources), so it surfaces in Claude Desktop as a
+  slash command (e.g. `/setup_interview`).
+
+  Reads `~/.garmin-mcp/baseline.json` first and uses it as context — does
+  NOT ask the user for data the watch already knows. Flow:
+
+  1. Open by presenting the auto-detected summary (RHR, HRV baseline,
+     typical weekly volume, etc.) — ask the user to confirm or correct.
+     Surface 7d/30d/90d divergences ("your last 7 days are 30% lower
+     than your 90d average — returning from a break, or just a down
+     week?").
+  2. Pivot to user-only fields the watch can't know:
+     - Athlete identity / experience level (calibrates question depth)
+     - Current training block / phase
+     - Goals (race, date, target pace)
+     - Red flags + training rules
+     - Coaching preferences
+
+  Adaptive depth: detects experience early. Beginner gets simpler zone
+  questions; experienced runner gets HR + pace + RPE.
+
+  Output: a complete filled-in profile.md content block, ready to save
+  to `~/.garmin-mcp/profile.md` (or pipe into `garmin-mcp-apply`).
+
+  Update README setup flow to: install → login → `garmin-mcp-baseline` →
+  `/setup_interview` → save profile → start training conversations.
+
+  Build order: **baseline → revised interview → context tools.** Lower
+  layers first.
 
 - **Wire to Claude Desktop and run real prompts.** Add the
   `claude_desktop_config.example.json` setup steps to README with the
