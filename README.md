@@ -151,8 +151,6 @@ The work is split across four files:
 - `server.py` — the MCP server. Reads cached token, exposes 11 tools.
 - `formatters.py` — turns Garmin's massive JSON blobs into compact, LLM-friendly summaries. The single biggest quality lever.
 
-See [`BUILD_LOG.md`](BUILD_LOG.md) for the build narrative — design decisions, gotchas, and what I learned about MCP along the way.
-
 ## See also
 
 Other Garmin-via-Claude projects worth knowing about — surveyed before building:
