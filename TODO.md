@@ -2,16 +2,85 @@
 
 ## v0.2
 
-- **`get_user_context()` tool — killer feature, do first.** Loads
-  `~/.garmin-mcp/profile.md`, a user-maintained Markdown file with their
-  training context: current phase (base/build/peak/taper/recovery), pace
-  zones, HR zones, baselines (resting HR, weekly mileage), red flags
-  ("HRV down 3+ nights → back off"), training rules ("no two hard days
-  in a row"), and goals (target race / date / pace).
+**Build order: baseline → revised interview → context tools → propose-update tools.**
+Lower layers first; each step assumes the previous one is in place.
 
-  Ship `profile.example.md` in the repo as a starting template; users
-  copy it to `~/.garmin-mcp/profile.md` and edit. README should walk
-  through the copy step.
+- **`garmin-mcp-baseline` CLI script — auto-derives observable metrics.**
+  Foundation for the whole onboarding flow: don't ask users for what the
+  watch already knows. Runs after login, before the interview. Calls
+  Garmin endpoints over the last 7/30/90 days and computes:
+
+  - Resting HR average + range
+  - HRV baseline + balanced range (if device supports)
+  - Typical sleep duration + score range
+  - Recent training: weekly volume by activity type, session frequency,
+    longest run/ride, dominant zones
+  - VO2 max estimate if available
+  - Body battery typical peak/floor
+  - Stress avg
+
+  Writes to `~/.garmin-mcp/baseline.json` with timestamps and confidence
+  indicators (e.g. `"low confidence: only 4 days of data in last 30"`).
+
+  Edge cases to handle:
+  - Returning-from-break: if last activity > 60 days ago, set
+    `returning_from_break: true` so downstream consumers know baselines
+    describe the user's *current detrained state*, not their athlete
+    identity.
+  - Missing endpoints: older watches won't have HRV / VO2 max / readiness
+    — degrade gracefully, don't fail the whole baseline.
+  - Recency bias: compute multiple windows (7d / 30d / 90d) and surface
+    divergence between them so the interview can ask about it.
+
+- **`setup_interview` MCP prompt — first-run profile generator (uses
+  baseline.json).** Solves the blank-page problem: most users won't fill
+  in `profile.example.md` properly, but they will answer questions in a
+  conversation. This is an MCP **prompt** (the third primitive —
+  alongside tools and resources), so it surfaces in Claude Desktop as a
+  slash command (e.g. `/setup_interview`).
+
+  Reads `~/.garmin-mcp/baseline.json` first and uses it as context — does
+  NOT ask the user for data the watch already knows. Flow defined in
+  `setup_interview.md` in repo root; key behaviours:
+
+  1. Reads baseline.json as a hard prerequisite. Refuses to proceed
+     without it (no asking the user to substitute values manually).
+  2. Opens by presenting the auto-detected summary (RHR, HRV baseline,
+     typical weekly volume, etc.) — asks the user to confirm or correct.
+  3. Handles the "returning from break" branch when
+     `returning_from_break: true`: distinguishes return-to-training (capture
+     pre-break fitness as `[historical]` plus current re-entry state) from
+     a sync issue (stop the interview).
+  4. Reconciles 7d vs 90d divergence as a coaching question rather than
+     silently picking one window.
+  5. Pivots to user-only fields the watch can't know: goals, current
+     phase, why they train, red flags, training rules, lifestyle,
+     coaching preferences.
+
+  Adaptive depth: detects experience early. Beginner gets simpler zone
+  questions; experienced runner gets HR + pace + RPE.
+
+  Output: a complete filled-in profile.md content block, ready to save
+  to `~/.garmin-mcp/profile.md` (or pipe into `garmin-mcp-apply`). Every
+  field carries a source marker: `[auto]` (from baseline.json), `[user]`
+  (stated), `[default — refine]` (accepted proposal), `[historical]`
+  (pre-break context). These markers are load-bearing — see
+  `propose_profile_update` below.
+
+  Update README setup flow to: install → login → `garmin-mcp-baseline` →
+  `/setup_interview` → save profile → start training conversations.
+
+- **`get_user_context()` tool — killer feature.** Loads
+  `~/.garmin-mcp/profile.md`, the Markdown file produced by the setup
+  interview (or hand-edited): training context, current phase
+  (base/build/peak/taper/recovery), pace zones, HR zones, baselines
+  (resting HR, weekly mileage), red flags ("HRV down 3+ nights → back
+  off"), training rules ("no two hard days in a row"), and goals (target
+  race / date / pace).
+
+  Ship `profile.example.md` in the repo as a fallback starting template
+  for users who'd rather hand-write than run the interview. README should
+  document both paths.
 
   The tool docstring must explicitly instruct Claude to call this FIRST
   in any analytical conversation — same numbers mean different things in
@@ -30,10 +99,20 @@
   compounds silent drift across conversations. Propose-diff keeps the
   user as source of truth.
 
+  **Must refuse to modify `[auto]` fields.** Auto-derived values (RHR,
+  HRV baseline, sleep range, weekly volume, etc.) refresh by re-running
+  `garmin-mcp-baseline` — that's their single source of truth. If the
+  user says "my resting HR is actually higher now," the right answer is
+  "re-run `garmin-mcp-baseline`," not patching the profile by hand. The
+  tool should detect `[auto]` markers in the target line and reject the
+  proposed edit with a message pointing at the baseline script. `[user]`,
+  `[default — refine]`, and `[historical]` fields are fair game.
+
   Tool docstring should instruct Claude to call this when the conversation
-  reveals a *durable* change (new goal, phase change, new baseline,
-  updated rules, injury). NOT for transient state ("had a bad night's
-  sleep") — only changes worth persisting.
+  reveals a *durable* change to a user-owned field (new goal, phase
+  change, updated rules, injury, coaching preference shift). NOT for
+  transient state ("had a bad night's sleep"), and NOT for anything
+  marked `[auto]`.
 
 - **`garmin-mcp-apply` CLI helper — applies diffs from
   `propose_profile_update()`.** Small script that takes a diff (from
@@ -45,65 +124,6 @@
   Workflow: conversation → Claude proposes diff → user runs
   `garmin-mcp-apply` → diff applied with backup. Three steps, all
   reversible.
-
-- **`garmin-mcp-baseline` CLI script — auto-derives observable metrics.**
-  Prerequisite to `setup_interview`: don't ask users for what the watch
-  already knows. Runs after login, before the interview. Calls Garmin
-  endpoints over the last 7/30/90 days and computes:
-
-  - Resting HR average + range
-  - HRV baseline + balanced range (if device supports)
-  - Typical sleep duration + score range
-  - Recent training: weekly volume by activity type, session frequency,
-    longest run/ride, dominant zones
-  - VO2 max estimate if available
-  - Body battery typical peak/floor
-  - Stress avg
-
-  Writes to `~/.garmin-mcp/baseline.json` with timestamps and confidence
-  indicators (e.g. `"low confidence: only 4 days of data in last 30"`).
-
-  Edge cases to handle:
-  - Returning-from-break: if last activity > 60 days ago, set a flag so
-    downstream consumers know baselines are stale.
-  - Missing endpoints: older watches won't have HRV / VO2 max / readiness
-    — degrade gracefully, don't fail the whole baseline.
-  - Recency bias: compute multiple windows (7d / 30d / 90d) and surface
-    divergence between them so the interview can ask about it.
-
-- **`setup_interview` MCP prompt — first-run profile generator (uses
-  baseline.json).** Solves the blank-page problem: most users won't fill
-  in `profile.example.md` properly, but they will answer questions in a
-  conversation. This is an MCP **prompt** (the third primitive —
-  alongside tools and resources), so it surfaces in Claude Desktop as a
-  slash command (e.g. `/setup_interview`).
-
-  Reads `~/.garmin-mcp/baseline.json` first and uses it as context — does
-  NOT ask the user for data the watch already knows. Flow:
-
-  1. Open by presenting the auto-detected summary (RHR, HRV baseline,
-     typical weekly volume, etc.) — ask the user to confirm or correct.
-     Surface 7d/30d/90d divergences ("your last 7 days are 30% lower
-     than your 90d average — returning from a break, or just a down
-     week?").
-  2. Pivot to user-only fields the watch can't know:
-     - Athlete identity / experience level (calibrates question depth)
-     - Current training block / phase
-     - Goals (race, date, target pace)
-     - Red flags + training rules
-     - Coaching preferences
-
-  Adaptive depth: detects experience early. Beginner gets simpler zone
-  questions; experienced runner gets HR + pace + RPE.
-
-  Output: a complete filled-in profile.md content block, ready to save
-  to `~/.garmin-mcp/profile.md` (or pipe into `garmin-mcp-apply`).
-
-  Update README setup flow to: install → login → `garmin-mcp-baseline` →
-  `/setup_interview` → save profile → start training conversations.
-
-  Build order: **baseline → revised interview → context tools.** Lower
-  layers first.
 
 - **Wire to Claude Desktop and run real prompts.** Add the
   `claude_desktop_config.example.json` setup steps to README with the
