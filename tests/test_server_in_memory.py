@@ -35,6 +35,7 @@ async def test_all_tools_registered(server_with_fake_client):
     names = await _list_tool_names(server_with_fake_client)
     expected = {
         "get_user_context",
+        "get_baseline",
         "propose_profile_update",
         "get_recent_activities",
         "get_activity_by_date",
@@ -126,6 +127,42 @@ async def test_get_user_context_returns_file_contents(monkeypatch, tmp_path, ser
     text = await _call(server_with_fake_client, "get_user_context")
     assert "Training Context — Test" in text
     assert "Phase: [user] base" in text
+
+
+# --- get_baseline ------------------------------------------------------------
+
+async def test_get_baseline_missing_file(monkeypatch, tmp_path, server_with_fake_client):
+    """No baseline.json → returns the helpful onboarding message."""
+    import server as srv
+
+    monkeypatch.setattr(srv, "BASELINE_PATH", tmp_path / "baseline.json")
+    text = await _call(server_with_fake_client, "get_baseline")
+    assert "No baseline data" in text
+    assert "garmin-mcp-baseline" in text
+
+
+async def test_get_baseline_returns_pretty_json(monkeypatch, tmp_path, server_with_fake_client):
+    """Baseline present → returns valid JSON, indent=2 sort_keys=True, round-trips."""
+    import json as _json
+    import server as srv
+
+    payload = {
+        "z_last": 1,
+        "a_first": {"nested": [1, 2, 3]},
+        "flags": {"returning_from_break": True},
+    }
+    baseline = tmp_path / "baseline.json"
+    # Write with deliberately-non-canonical formatting so we can prove the tool re-serialises.
+    baseline.write_text(_json.dumps(payload, indent=4, sort_keys=False), encoding="utf-8")
+    monkeypatch.setattr(srv, "BASELINE_PATH", baseline)
+
+    text = await _call(server_with_fake_client, "get_baseline")
+    parsed = _json.loads(text)
+    assert parsed == payload
+    # Canonical formatting: keys sorted, 2-space indent.
+    assert text.startswith("{\n  \"a_first\":")
+    assert "  \"flags\":" in text
+    assert "  \"z_last\":" in text
 
 
 # --- propose_profile_update --------------------------------------------------

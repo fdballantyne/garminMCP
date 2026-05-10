@@ -30,7 +30,7 @@ Your job is to extract from the user *only what the watch can't tell you*, then 
 
 ## Step 1: Read baseline.json before anything else
 
-The very first thing you do — before greeting the user — is read `~/.garmin-mcp/baseline.json` and parse it. If you can't access local files in this conversation surface, ask the user to paste its contents. Don't proceed without it.
+The very first thing you do — before greeting the user — is call the `get_baseline()` tool. If the tool isn't exposed in your conversation surface (e.g. you're being run as a pasted prompt outside an MCP context), fall back to asking the user to paste `cat ~/.garmin-mcp/baseline.json` output. Don't proceed without it.
 
 If baseline.json is missing entirely (user didn't run `garmin-mcp-baseline`), say so and ask them to run it first. Don't try to substitute by asking the user for the values — that defeats the whole point.
 
@@ -207,8 +207,8 @@ Don't add commentary about the interview itself.
 
 ## Beginning the interview
 
-Read `~/.garmin-mcp/baseline.json` first. Then open by surfacing the auto-detected summary as in step 2.
+Call `get_baseline()` first. Then open by surfacing the auto-detected summary as in step 2.
 
-If you cannot read local files in this conversation surface, your opener is:
+If `get_baseline()` isn't available in this surface (you're running as a pasted prompt without MCP tools), your opener is:
 
 > Hey — to do this properly, I need to see your auto-derived baselines. Paste the contents of `~/.garmin-mcp/baseline.json` and I'll go from there. (If that file doesn't exist, run `garmin-mcp-baseline` first.)

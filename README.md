@@ -83,6 +83,8 @@ Restart Claude Desktop. You should see "garmin" listed in the tool selector.
 | Tool | What it does |
 |---|---|
 | `get_user_context` | Reads your training profile (`~/.garmin-mcp/profile.md`). Claude is instructed to call this first in any analytical conversation. |
+| `get_baseline` | Reads your auto-derived baselines (`~/.garmin-mcp/baseline.json`) — RHR, HRV, sleep, training volume, fitness markers, edge-case flags. Pair with `get_user_context` for full context. |
+| `propose_profile_update` | Proposes a profile rewrite when conversation reveals a durable change. Refuses to touch `[auto]` fields. Returns content for review; does not write. |
 | `get_recent_activities` | Last N activities (default 5) |
 | `get_activity_by_date` | All activities on a given date |
 | `get_sleep` | Sleep duration, stages, score, HRV |

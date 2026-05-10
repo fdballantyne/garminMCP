@@ -24,6 +24,7 @@ Design notes:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sys
@@ -52,6 +53,7 @@ mcp = FastMCP("garmin")
 
 TOKEN_DIR = Path.home() / ".garminconnect"
 PROFILE_PATH = Path.home() / ".garmin-mcp" / "profile.md"
+BASELINE_PATH = Path.home() / ".garmin-mcp" / "baseline.json"
 _client: Any = None  # lazy singleton
 
 
@@ -115,6 +117,35 @@ def get_user_context() -> str:
             "profile.example.md to ~/.garmin-mcp/profile.md and edit."
         )
     return PROFILE_PATH.read_text(encoding="utf-8")
+
+
+@mcp.tool()
+def get_baseline() -> str:
+    """
+    Returns the user's auto-derived baseline data from their last 7/30/90 days
+    of Garmin activity: resting HR, HRV, sleep, training volume, dominant
+    activity types, fitness markers (VO2 max, training load), and edge-case
+    flags (returning_from_break, low_confidence, divergent_windows). Call this
+    alongside get_user_context for any analytical conversation — profile gives
+    you goals and rules, baseline gives you observable data. Cheap call (<1ms
+    file read), no rate limit. To refresh, run garmin-mcp-baseline from the
+    command line.
+    """
+    if not BASELINE_PATH.exists():
+        return (
+            "No baseline data. Run garmin-mcp-baseline from the command line "
+            "first to auto-derive your baselines from the last 90 days of "
+            "Garmin data."
+        )
+    raw = BASELINE_PATH.read_text(encoding="utf-8")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as e:
+        return (
+            f"Baseline file is malformed JSON ({e.msg} at line {e.lineno}). "
+            "Re-run garmin-mcp-baseline to regenerate it."
+        )
+    return json.dumps(data, indent=2, sort_keys=True)
 
 
 def _auto_lines(content: str) -> set[str]:
