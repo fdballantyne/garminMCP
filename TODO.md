@@ -19,6 +19,59 @@
   project from "Garmin data wrapper" into "personalised training context
   system."
 
+- **`propose_profile_update()` tool — companion to `get_user_context()`.**
+  Lets Claude propose updates when conversation reveals a meaningful
+  change ("you mentioned bumping your goal to 1:22 — want me to update?").
+  Critical constraint: this tool does NOT write to disk. It returns a
+  unified diff (or before/after blocks) for the user to review.
+
+  Pattern: propose → review → apply, modelled on Cursor / Claude Code
+  edits. Auto-write loses the user's authorship, has no undo, and
+  compounds silent drift across conversations. Propose-diff keeps the
+  user as source of truth.
+
+  Tool docstring should instruct Claude to call this when the conversation
+  reveals a *durable* change (new goal, phase change, new baseline,
+  updated rules, injury). NOT for transient state ("had a bad night's
+  sleep") — only changes worth persisting.
+
+- **`garmin-mcp-apply` CLI helper — applies diffs from
+  `propose_profile_update()`.** Small script that takes a diff (from
+  stdin, clipboard, or file argument) and applies it to
+  `~/.garmin-mcp/profile.md` cleanly, with a backup of the previous
+  version at `~/.garmin-mcp/profile.md.bak`. Add a `garmin-mcp-apply`
+  entry to `[project.scripts]` in `pyproject.toml`.
+
+  Workflow: conversation → Claude proposes diff → user runs
+  `garmin-mcp-apply` → diff applied with backup. Three steps, all
+  reversible.
+
+- **`setup_interview` MCP prompt — first-run profile generator.** Solves
+  the blank-page problem: most users won't fill in `profile.example.md`
+  properly, but they will answer questions in a conversation. This is an
+  MCP **prompt** (the third primitive — alongside tools and resources),
+  so it surfaces in Claude Desktop as a slash command (e.g.
+  `/setup_interview`).
+
+  When invoked, Claude conducts a structured but adaptive interview:
+  1. Athlete identity (open-ended, builds context)
+  2. Current training block (highest-leverage info)
+  3. Structured data — pace zones, baselines (skipping/simplifying for
+     less experienced users)
+  4. Red flags
+  5. Coaching preferences
+
+  Adaptive: detects experience level early and adjusts question depth.
+  Beginner gets simpler zone questions; experienced runner gets HR +
+  pace + RPE.
+
+  Output: a complete filled-in profile.md content block, ready for the
+  user to save to `~/.garmin-mcp/profile.md` (or pipe into
+  `garmin-mcp-apply` for the full circle).
+
+  Update README setup flow to: install → login → run `/setup_interview`
+  → save profile → start training conversations.
+
 - **Wire to Claude Desktop and run real prompts.** Add the
   `claude_desktop_config.example.json` setup steps to README with the
   absolute-path pattern (`/Users/.../garmin-mcp/.venv/bin/garmin-mcp-server`).
