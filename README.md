@@ -1,22 +1,22 @@
 # Garmin MCP
 
-Talk to your Garmin Connect data through Claude. An MCP server that surfaces activities, sleep, HRV, and recovery so you can have actual conversations about your training instead of squinting at the Garmin app.
+Conversational training coaching with Claude, grounded in your real Garmin data and your stated context.
 
-> **What this is for:** asking Claude things like *"am I overtrained?"*, *"how did this week's runs compare to last week's?"*, *"why is my sleep score down?"* and getting an answer grounded in your real data.
+The watch sees the numbers. You know the goal, the phase, the rules, the constraints. This project is the bridge: an MCP server that gives Claude both — a personalised coach that's actually looking at *your* HRV, *your* sleep, *your* week, in the context of *your* training.
 
-## Why this exists
+![Claude rendering a baseline snapshot from local data](docs/screenshots/baseline-snapshot.png)
 
-The Garmin Connect app is a great data store and a fine dashboard, but it's not a coach. It can show you that your HRV is down and your training load is up, but it can't reason about those two facts together in the context of your goals.
+> *Claude reading your auto-derived baseline and rendering it as an interactive snapshot — returning-from-break flag detected, recovery-metrics confidence noted, 7-day drift visible against the 30-day baseline. None of this required pulling fresh API data; it's all from the local `baseline.json` cached on disk.*
 
-An MCP server bridges that gap: Claude calls the tools, reads the data, and you get a thinking partner that's actually looking at *your* numbers.
+## Why this exists / How it's different
 
-## Status
+Most fitness apps are dashboards: they show you that your HRV is down and your training load is up, but they can't reason about those two facts together against a goal you set six weeks ago. Garmin Connect is a fine data store and a competent visualiser. It is not a coach. A coach asks *why*, holds context across weeks, knows you're three weeks from a half-marathon and tapering, and answers questions in your terms. That's the gap this project fills.
 
-Working on macOS with Claude Desktop. Built on the unofficial Garmin Connect API via [`python-garminconnect`](https://github.com/cyberjunky/python-garminconnect) — see the [unofficial-API caveat](#unofficial-api-caveat) below.
+The technical idea that makes that possible is a small personalisation system, not the MCP plumbing. There are three pieces: an **auto-derived baseline** (`garmin-mcp-baseline` script writes `baseline.json` — the things the watch already knows: resting HR, HRV, sleep, weekly volume, VO2 max), a **stated profile** (`profile.md` — the things only you know: goals, phase, training rules, coaching preferences, red flags), and a **propose-then-apply** update pattern (Claude proposes profile rewrites when conversation reveals durable changes; the user reviews and applies via a CLI; `[auto]` fields are off-limits to hand-editing because they refresh by re-running the baseline script). The result: every analytical conversation starts from real data plus real context, and the profile drifts when you drift, but only with your authorship.
 
 ## Setup
 
-*Setup is ~10 minutes. The profile step (4) is the difference between Claude reading numbers at you and Claude actually understanding your training — don't skip it.*
+*~10 minutes. Step 3 builds your baseline; step 4 turns this from a Garmin wrapper into a personalised coaching system. Don't skip them.*
 
 ### 1. Install
 
@@ -42,15 +42,21 @@ You'll be prompted for your Garmin Connect email and password (and an MFA code i
 garmin-mcp-baseline
 ```
 
-This writes `~/.garmin-mcp/baseline.json` with stats from your last 7/30/90 days: resting HR, HRV, sleep, weekly volume, dominant activity types, VO2 max, body battery range. Takes ~50 seconds (paced to avoid Garmin's rate limits). The interview in step 4 reads this so it doesn't ask you for anything the watch already knows.
+Writes `~/.garmin-mcp/baseline.json` with stats from your last 7/30/90 days: resting HR, HRV, sleep, weekly volume, dominant activity types, VO2 max, body battery range. Takes ~50 seconds (paced to avoid Garmin's rate limits). The interview in step 4 reads this so it doesn't ask you for anything the watch already knows.
 
 ### 4. Build your training profile
 
-This is the step that turns the project from a Garmin data wrapper into a personalised coaching context system.
+Open a Claude Desktop conversation and paste the contents of [`setup_interview.md`](setup_interview.md). The interview reads your `baseline.json`, asks you the things the watch can't see (goals, phase, training rules, coaching preferences), reconciles divergent 7d/30d numbers as coaching questions rather than silently picking one, and emits a complete `profile.md`.
 
-Open a Claude conversation and paste the contents of [`setup_interview.md`](setup_interview.md). The interview reads your `baseline.json`, asks you the things the watch can't see (goals, phase, training rules, coaching preferences), reconciles divergent 7d/30d numbers as coaching questions rather than silently picking one, and writes a complete `profile.md`. Save its output to `~/.garmin-mcp/profile.md`.
+At the end of the interview, Claude offers to call `create_initial_profile()` and write the file directly. **Heads-up: this tool currently times out occasionally on Claude Desktop** (tracked as v0.2.1 in `TODO.md`). If it hangs, fall back to the manual path:
 
-> *In v0.3 this becomes a `/setup_interview` slash command — until then, it's a paste.*
+```bash
+# Copy the profile content from the Claude conversation, then:
+mkdir -p ~/.garmin-mcp
+pbpaste > ~/.garmin-mcp/profile.md
+```
+
+> *In v0.3 the interview itself becomes a `/setup_interview` slash command — until then, it's a paste.*
 
 **Prefer to skip the interview?** Hand-edit the template instead:
 
@@ -60,7 +66,7 @@ cp profile.example.md ~/.garmin-mcp/profile.md
 $EDITOR ~/.garmin-mcp/profile.md
 ```
 
-The template carries `[auto]` / `[user]` / `[default — refine]` / `[historical]` markers — keep them. They're load-bearing for `propose_profile_update()` (v0.2), which refuses to overwrite `[auto]` fields because those refresh by re-running `garmin-mcp-baseline`, not by hand.
+The template carries `[auto]` / `[user]` / `[default — refine]` / `[historical]` markers — keep them. They're load-bearing for `propose_profile_update()`, which refuses to overwrite `[auto]` fields because those refresh by re-running `garmin-mcp-baseline`, not by hand.
 
 ### 5. Wire up Claude Desktop
 
@@ -80,30 +86,32 @@ Restart Claude Desktop. You should see "garmin" listed in the tool selector.
 
 ## Available tools
 
+![All 11 garmin tools registered in Claude Desktop](docs/screenshots/tools-panel.png)
+
+> *11 tools across data fetching (activities, sleep, HRV, daily stats), personalisation (user context, baseline, profile create/update), and aggregation (week summary).*
+
 | Tool | What it does |
 |---|---|
 | `get_user_context` | Reads your training profile (`~/.garmin-mcp/profile.md`). Claude is instructed to call this first in any analytical conversation. |
 | `get_baseline` | Reads your auto-derived baselines (`~/.garmin-mcp/baseline.json`) — RHR, HRV, sleep, training volume, fitness markers, edge-case flags. Pair with `get_user_context` for full context. |
-| `create_initial_profile` | Writes the initial `profile.md` at the end of the setup interview. One-shot: refuses if a profile already exists. |
-| `propose_profile_update` | Proposes a profile rewrite when conversation reveals a durable change. Refuses to touch `[auto]` fields. Returns content for review; does not write. |
-| `get_recent_activities` | Last N activities (default 5) |
-| `get_activity_by_date` | All activities on a given date |
-| `get_sleep` | Sleep duration, stages, score, HRV |
-| `get_daily_stats` | Steps, resting HR, body battery, stress |
-| `get_hrv` | HRV summary with status vs baseline |
-| `get_training_readiness` | Garmin's 0–100 readiness score with input factors |
-| `get_week_summary` | 7-day rollup of the above |
+| `create_initial_profile` | Writes the initial `profile.md` at the end of the setup interview. Write-once: refuses if a profile already exists. |
+| `propose_profile_update` | Proposes a profile rewrite when conversation reveals a durable change. Refuses to touch `[auto]` fields. Returns content for user review; does not write. |
+| `get_recent_activities` | Last N activities (default 5; max 20). |
+| `get_activity_by_date` | All activities on a given date. |
+| `get_sleep` | Sleep duration, stages, score, HRV (defaults to last night). |
+| `get_daily_stats` | Steps, resting HR, body battery, stress for a given date. |
+| `get_hrv` | HRV summary with status vs baseline. |
+| `get_training_readiness` | Garmin's 0–100 readiness score with input factors. |
+| `get_week_summary` | 7-day rollup of steps, sleep, RHR, body battery, stress. |
 
 ## Things to ask Claude
-
-A few prompts that show what's actually possible:
 
 - *"How were my runs this week? Any concerning patterns?"*
 - *"My HRV has been low. Walk me through what Garmin is showing and whether I should back off."*
 - *"Compare my sleep over the last 7 days. Is my body battery recovering properly?"*
 - *"Look at my training readiness today and my last activity — should I do the planned hard run, or swap it for a recovery day?"*
 
-The point is conversational continuity. Claude can call several tools in one turn, hold the data in context, and reason across them.
+The point is conversational continuity. Claude can call several tools in one turn, hold the data in context alongside your profile and baseline, and reason across them.
 
 ## Why I built this on `python-garminconnect` and not `garth`
 
@@ -133,17 +141,24 @@ For commercial / production use, register for the [Garmin Health API](https://de
                                                 │
                                                 ▼
                                   ~/.garminconnect/garmin_tokens.json
-                                  (cached OAuth token, written once
-                                   by `garmin-mcp-login`)
+                                  ~/.garmin-mcp/{profile.md, baseline.json}
 ```
 
-Three files do the work:
+The work is split across four files:
 
-- `garmin_mcp/auth.py` — one-off interactive login. Run once, writes token file.
-- `garmin_mcp/server.py` — the MCP server. Reads cached token, exposes 11 tools.
-- `garmin_mcp/formatters.py` — turns Garmin's massive JSON blobs into compact, LLM-friendly summaries. The single biggest quality lever.
+- `auth.py` — one-off interactive login. Run once, writes token file.
+- `baseline.py` — `garmin-mcp-baseline` CLI. Pulls 7/30/90-day windows and writes `baseline.json` with confidence flags and edge cases.
+- `server.py` — the MCP server. Reads cached token, exposes 11 tools.
+- `formatters.py` — turns Garmin's massive JSON blobs into compact, LLM-friendly summaries. The single biggest quality lever.
 
-See [`docs/BUILD_LOG.md`](docs/BUILD_LOG.md) for the build narrative — design decisions, gotchas, and what I learned about MCP along the way.
+See [`BUILD_LOG.md`](BUILD_LOG.md) for the build narrative — design decisions, gotchas, and what I learned about MCP along the way.
+
+## See also
+
+Other Garmin-via-Claude projects worth knowing about — surveyed before building:
+
+- [`garmy-mcp`](https://github.com/bes-dev/garmy) — heavier abstraction with a local SQLite cache and dashboards. Good if you want offline analysis; this project chose a thinner server with Claude doing the analysis instead.
+- [`garth-mcp-server`](https://pypi.org/project/garth-mcp-server/) — wraps the now-deprecated `garth` library; auth is broken on current Garmin endpoints.
 
 ## License
 

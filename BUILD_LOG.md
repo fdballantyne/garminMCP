@@ -112,42 +112,244 @@ The login script is a separate entrypoint that runs interactively in Terminal. P
 - **Compare tool.** "How did this week compare to last week" requires the model to make 14 calls and reason. A `compare_periods(this_start, this_end, last_start, last_end)` tool that returns a delta would be more elegant.
 - **Tests.** This has zero. For a portfolio piece I'd add at least a smoke test that the server starts and registers the right tools, using MCP's in-memory transport.
 
-## v0.2 verification notes
+## v0.2: the personalisation system
 
-- **2026-05-10 — `setup_interview.md` is well-formed markdown.** Visual
-  pass after the v0.2 onboarding redesign: HTML prerequisite-comment
-  block at the top is closed, all six numbered Step H2s present, the
-  4-backtick fence around the embedded `profile.md` template opens and
-  closes cleanly (4-backtick is needed only stylistically — the inner
-  template doesn't contain a 3-backtick fence, but it does contain
-  source markers that read more cleanly inside an explicit fence). No
-  orphan headings, no broken lists. Source-marker convention
-  (`[auto]` / `[user]` / `[default — refine]` / `[historical]`) appears
-  consistently in step 6 and matches `profile.example.md`.
+v0.1 shipped a working MCP server with seven Garmin tools. It was a *data
+wrapper*: Claude could fetch your sleep, your activities, your HRV, but
+every conversation started from zero. Every analysis was generic because
+the model had no context for what *your* numbers meant. The same RHR
+reading is a green light during base-build and a red flag during taper;
+the same HRV drop is normal after a hard race week and concerning in a
+recovery week. Without context, you get fortune-cookie advice.
 
-- **2026-05-11 — `create_initial_profile()` breaks the no-write rule on
-  purpose, once.** The original v0.2 plan was strict: no MCP tool ever
-  writes to `~/.garmin-mcp/profile.md`; all changes route through
-  `propose_profile_update()` → `garmin-mcp-apply` so the user has a
-  review step and a `.bak`. That's still the right shape *for updates* —
-  silent overwrites of a profile the user spent weeks tuning would be a
-  trust disaster. But for *initial* creation the same rule produced a
-  three-step ceremony (Claude prints markdown → user copies → runs
-  `garmin-mcp-apply`) where the safety story doesn't actually apply: the
-  user has just reviewed every field with Claude during the interview
-  itself, and there's no prior file to clobber. So the new tool writes
-  directly, but only when the file is absent — the existence check is
-  what preserves the safety property. Two different lifecycle stages,
-  two different invariants: write-once for creation, propose-then-apply
-  for modification.
+v0.2 is the work to fix that. It's not new tools so much as an
+*architecture* for personalisation: a baseline the watch fills in, a
+profile the user fills in, a marker convention that says which is which,
+and an update pattern that keeps the user as source of truth even as
+Claude proposes changes. Below is the reasoning trail.
 
-- **2026-05-10 — working tree drift caught at Task 3.** The repo-root
-  `setup_interview.md` was missing from the working tree at the start
-  of Task 3 (still tracked, showed as `deleted` in `git status`) — most
-  likely a stray drag-to-Desktop earlier in the session. `git checkout
-  HEAD -- setup_interview.md` restored it; HEAD content was already the
-  baseline-aware version from `d5dcf27`. Reinforces the post-Task-1
-  rule: always verify in the main tree before declaring a task done.
+### Insight 1: the watch knows half the answer already
+
+Original onboarding had the user copy `profile.example.md` and fill in
+~30 fields by hand: resting HR, weekly mileage, typical sleep, longest
+recent run, dominant activity types, and so on. Two problems with this
+in practice:
+
+- **Friction.** Most users won't actually do it. Of the ones who do,
+  many will skip fields or eyeball numbers ("my RHR is around 55, I
+  think").
+- **Accuracy.** The user's estimate is the *worst* source of truth for
+  data the watch already records. If you type "RHR ~55" but your actual
+  30-day average is 52, the model now has slightly wrong context for
+  every future conversation.
+
+The insight: split the profile by *who knows the answer*. Things the
+watch records (RHR, HRV, sleep, training volume, VO2 max, body battery
+range, dominant activity types, recovery window divergence) become
+`[auto]` — derived by `garmin-mcp-baseline`, refreshed by re-running it.
+Things only the human knows (goals, current training phase, why they
+train, red flags, training rules, lifestyle constraints, coaching
+preferences) become `[user]` — captured in an interview, never derived.
+
+`garmin-mcp-baseline` runs once at setup, takes ~50s (deliberately paced
+to avoid Garmin's rate limits), and writes `~/.garmin-mcp/baseline.json`.
+The setup interview then reads that file and asks only for the things
+it can't see. Onboarding goes from "fill in 30 fields by hand" to
+"answer eight conversational questions about yourself." Higher
+completion rate, more accurate output, and the conversation feels less
+like a form.
+
+### Insight 2: edge cases live in the data, not the user
+
+The baseline script computes the same metrics over 7-day, 30-day, and
+90-day windows. Why three? Because the divergence between them is
+diagnostic.
+
+If your 7-day RHR is 58 and your 30-day average is 52, that's a story.
+Maybe you're sick. Maybe you're in a heavy training block. Maybe you
+travelled and slept badly. The baseline can't know which, but it can
+*flag the divergence* and let the interview ask you. The flag is the
+useful thing; the resolution is a coaching conversation.
+
+Same pattern for `returning_from_break`: if your last activity was 60+
+days ago, baselines describe your *current detrained state*, not your
+athlete identity. Treating that as a normal baseline would be a
+disaster — Claude would tell a returning runner with a 55 RHR (because
+they've been on the couch for two months) that they look great. The
+flag tells the interview to branch: capture pre-break fitness as
+`[historical]`, current state as `[auto]`, treat them as different
+things.
+
+The general lesson: when you derive metrics, derive *flags about the
+metrics* in the same pass. Mean RHR is a number. "Mean RHR diverges
+between recent and trailing windows" is a coaching question. The
+coaching question is what the model can act on.
+
+### Insight 3: source markers are load-bearing semantics
+
+Every field in `profile.md` carries one of four markers:
+
+- `[auto]` — derived from `baseline.json` by `garmin-mcp-baseline`.
+- `[user]` — stated by the user during the interview.
+- `[default — refine]` — a starter value the user accepted but should
+  revisit (e.g. "long run pace ~5:30/km" inferred from recent activity,
+  flagged because the user didn't confirm it).
+- `[historical]` — pre-break or pre-injury context preserved verbatim
+  (e.g. "before injury: ran 60km/wk, 3:15 marathon").
+
+These aren't decoration. They're the input to `propose_profile_update()`.
+That tool refuses to write any change that mutates an `[auto]` line:
+
+```python
+if _auto_lines(current) != _auto_lines(proposed_content):
+    return "Refused: ... auto-derived values are owned by garmin-mcp-baseline"
+```
+
+This enforces a single source of truth per field. If your RHR changes,
+the right move is to re-run `garmin-mcp-baseline` so it picks up the new
+30-day average from your activity history. The wrong move is to
+hand-edit the profile, because then `[auto]` no longer means "what the
+watch sees" — it means "what the watch saw whenever you last bothered
+to update by hand."
+
+The general lesson: when you encode invariants, encode them in the *file
+format*, not in a separate schema or runtime check. The marker is
+human-readable, machine-checkable, and travels with the data. Anyone
+reading `profile.md` knows immediately why a line can't be edited and
+what to do instead.
+
+### Insight 4: propose-then-apply, not auto-write
+
+Once `profile.md` exists, conversations will inevitably reveal updates.
+"Actually I'm now training for the 1:22 half, not 1:25." "We pushed the
+race back six weeks." "I tweaked my hamstring, dialling back to 4 days a
+week." Three options for handling these:
+
+1. **Hand-edit only.** High friction. Profile drifts stale. The whole
+   point of having a coach is *not* having to manually update an
+   athlete-profile spreadsheet every time something changes.
+2. **Auto-write from Claude.** The model detects a durable change and
+   silently rewrites the profile. Fast, but: no user review, no undo,
+   no audit trail. Compounds across conversations — the profile slowly
+   becomes a thing Claude wrote about you, not a thing you wrote about
+   yourself.
+3. **Propose-then-apply.** Claude proposes a full new profile via
+   `propose_profile_update()`, returning the content for the user to
+   review. The user pipes it through `garmin-mcp-apply`, which writes
+   the new file and creates a `.bak` of the previous version. Three
+   steps, all reversible.
+
+Option 3 is the right default for anything where the user is the source
+of truth. The pattern is the same as Cursor and Claude Code's edit
+flow: model proposes, user reviews, change lands. The review step isn't
+friction — it's the mechanism by which the user remains the author. If
+Claude could silently mutate `profile.md`, you'd have delegated
+self-knowledge construction to the model. That's the wrong shape.
+
+The `.bak` is non-negotiable. Every destructive operation should be
+trivially reversible. `cp profile.md profile.md.bak` before write costs
+one line of code and turns "oops" into "git mv".
+
+### Insight 5: write-once is a safety exception, not a hole in the rule
+
+The original v0.2 plan was strict: *no* MCP tool ever writes
+`~/.garmin-mcp/profile.md`. All changes route through `propose →
+review → apply`.
+
+That rule produced a clumsy first-run flow. After a 15-minute interview
+where the user has reviewed every field in conversation, Claude says
+"here's your profile, copy this markdown and run `garmin-mcp-apply`"
+— a three-step ceremony where the safety story doesn't actually apply.
+There's no prior profile to clobber. The user has just reviewed every
+field. The review step that `propose_profile_update()` exists to
+provide already happened, in the interview itself.
+
+So `create_initial_profile()` writes the file directly — but only if it
+doesn't already exist:
+
+```python
+if PROFILE_PATH.exists():
+    return ("Profile already exists ... Use propose_profile_update + "
+            "garmin-mcp-apply to modify it.")
+```
+
+The existence check preserves the safety property. *Initial* creation
+can write directly because there's nothing to overwrite. *Modifications*
+still route through propose/apply because the user spent weeks tuning
+the file and silent overwrites would be a trust disaster.
+
+The general lesson: when you find yourself bending a strict safety rule
+for a specific case, ask *what is the safety property actually
+defending against?* If the answer is "silent overwrite of user-authored
+content," then the absence of prior content is sufficient to lift the
+constraint. Two lifecycle stages, two invariants:
+
+- Creation: write-once, guarded by existence check.
+- Modification: propose-then-apply, guarded by source-marker check.
+
+Don't apply a uniform rule when the underlying invariant differs.
+
+### Workflow lesson: verify in the main tree before declaring done
+
+Task 1 of v0.2 was built in a parallel worktree. After merging back, I
+moved on to Task 3 and noticed `setup_interview.md` was missing from
+the working tree but still tracked (showed `deleted` in `git status`).
+Most likely a stray drag-to-Desktop earlier in the session. `git
+checkout HEAD -- setup_interview.md` restored it; HEAD already had the
+baseline-aware version from `d5dcf27`, so no work was lost.
+
+But it could have been. The "task complete" signal in a worktree
+doesn't always survive the merge: file moves, deletions, and untracked
+files behave differently than commits. Rule for v0.3: after merging a
+worktree, run `git status` in the main tree and visually confirm every
+expected file exists *before* declaring the task done and moving on.
+Trust but verify — the worktree branch is the truth, the main tree is
+what users see.
+
+### Interview test: what worked, what to iterate
+
+Ran the full setup interview end-to-end on 2026-05-11 with my own
+baseline data. Notes:
+
+**Worked:**
+
+- The opening preamble landed well. Claude read `baseline.json` and
+  led with "Here's what I see in your last 90 days: 1 logged run, RHR
+  57, HRV 42, returning-from-break flag set." That framing — *the
+  watch already told me this, I'm not going to re-ask you* — set the
+  tone for the whole interview. The user feels heard before answering
+  the first question.
+- The 7d-vs-30d divergence reconciliation worked as designed. Instead
+  of silently picking a window, Claude surfaced "your last 7 days are
+  lighter than your 30-day average — is that planned recovery, taper,
+  or have you been busy?" That's the right shape: divergence becomes a
+  coaching question, not a data anomaly the model resolves on its own.
+- Source markers carried through cleanly. Every field in the emitted
+  `profile.md` had the right marker. Manual spot-check confirmed
+  `[auto]` lines matched `baseline.json` verbatim.
+
+**To iterate:**
+
+- `create_initial_profile()` timed out at the end of the interview.
+  Fell back to manual `pbpaste > ~/.garmin-mcp/profile.md`. Filed as
+  v0.2.1 in `TODO.md` — diagnosis pending. Suspected: payload size
+  through Claude Desktop's stdio bridge, or a serialization edge case
+  with the markdown body containing backticks / source markers.
+- Interview ran longer than ideal (~12 minutes). Could be tightened
+  with adaptive depth — a beginner doesn't need to be asked about HR
+  zones in detail; an experienced runner doesn't need the *concept* of
+  zones explained. Detect experience early from the first two
+  questions and branch.
+- The returning-from-break branch worked but was wordier than it
+  needed to be. Captured pre-break fitness in three turns when one
+  would have done. Tighten the historical-capture prompt.
+
+Net assessment: the architecture is right. The output is a profile
+that's substantially more accurate and less effort to produce than the
+v0.1 hand-fill version, and the propose-then-apply update path means
+it stays current without me ever opening an editor. The implementation
+has rough edges (the timeout, the verbosity) but those are bugs, not
+design problems.
 
 ## What I'd tell someone building their first MCP
 
