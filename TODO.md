@@ -162,3 +162,18 @@ Lower layers first; each step assumes the previous one is in place.
 
 - **`get_recent_activities` silent clamp.** Limit silently capped at 20.
   Either raise the cap or return a note in the response so Claude knows.
+
+## v0.3
+
+- **Resolve `device_model` in `baseline.json`.** Cosmetic. Currently
+  `baseline.py` stores the `deviceId` from the most recent activity but
+  leaves `device_model: null`. Resolve via `client.get_device_settings()`
+  (or whatever the garminconnect lib exposes) so downstream consumers can
+  display "Forerunner 955" instead of an opaque integer. Single extra API
+  call at baseline-build time; no big deal.
+
+- **Use dedicated `client.get_max_metrics()` for VO2 max in baseline.**
+  `baseline.py` currently scrapes `vO2MaxValue` from per-activity
+  payloads — fine for a first pass, but lags actual estimate updates
+  and won't surface readings from days you didn't activity-record.
+  See `# TODO v0.3` in `baseline.fitness_markers`.
