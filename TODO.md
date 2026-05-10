@@ -132,11 +132,14 @@ Lower layers first; each step assumes the previous one is in place.
   tools and gives a useful answer about the user's training. Capture a
   screenshot for the README.
 
-- **HRV endpoint returns empty despite FR955 hardware support.** Investigate:
-  (a) was watch worn overnight in last 7 nights / is baseline populated yet,
-  (b) is `get_hrv_data` hitting the right endpoint for newer devices,
-  (c) does response shape match formatter expectations.
-  Capture raw response for one known-good night.
+- **HRV may return empty for individual day queries even when 30-day
+  aggregate works.** Live verification of the baseline script showed 10 nights
+  of HRV data populating cleanly in the 30d window (5 in the 7d) — the
+  aggregate path on FR955 is fine. The earlier "empty HRV" observation must
+  have come from a different call shape, probably `get_hrv_data(specific_date)`
+  for a night without overnight wear. Investigate the per-day call shape vs
+  the aggregate path and surface "no overnight data" cleanly when it's the
+  user, not the API. Lower priority than originally stated.
 
 - **Training readiness `feedbackLong`/`feedbackShort` are codes** like
   `HIGH_NAP` / `ENERGIZING_NAP`, not sentences. Build a lookup table to
@@ -164,6 +167,20 @@ Lower layers first; each step assumes the previous one is in place.
   Either raise the cap or return a note in the response so Claude knows.
 
 ## v0.3
+
+- **Divergence-of-means is a weak signal when within-window variance is
+  high.** Live baseline run showed 30-day RHR avg 55.4 with min/max 48/63
+  — a 15 bpm spread inside the window. The 7d-vs-30d means barely differ,
+  but the spread is the real story; current `divergent_windows` flag in
+  `baseline.json` won't catch it. Consider adding std-dev or coefficient-
+  of-variation flags to the recovery windows, or surfacing range
+  divergence (e.g. 7d range entirely above the 30d median) rather than
+  just mean divergence. Affects what the interview can ask about.
+
+- **Fix README link to `BUILD_LOG.md`.** README points at
+  `docs/BUILD_LOG.md` but the file lives at repo root. Either move the
+  file into `docs/` (matches typical convention, `docs/` is currently
+  untracked anyway) or fix the link.
 
 - **Resolve `device_model` in `baseline.json`.** Cosmetic. Currently
   `baseline.py` stores the `deviceId` from the most recent activity but
