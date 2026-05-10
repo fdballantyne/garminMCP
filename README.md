@@ -2,11 +2,11 @@
 
 Conversational training coaching with Claude, grounded in your real Garmin data and your stated context.
 
-The watch sees the numbers. You know the goal, the phase, the rules, the constraints. This project is the bridge: an MCP server that gives Claude both — a personalised coach that's actually looking at *your* HRV, *your* sleep, *your* week, in the context of *your* training.
+The watch sees the numbers. You know the goal, the phase, the rules, the constraints. This project is the bridge: an MCP server that gives Claude both, a personalised coach that's actually looking at *your* HRV, *your* sleep, *your* week, in the context of *your* training.
 
 ![Claude rendering a baseline snapshot from local data](docs/screenshots/baseline-snapshot.png)
 
-> *Claude reading your auto-derived baseline and rendering it as an interactive snapshot — returning-from-break flag detected, recovery-metrics confidence noted, 7-day drift visible against the 30-day baseline. None of this required pulling fresh API data; it's all from the local `baseline.json` cached on disk.*
+> *Claude reading your auto-derived baseline and rendering it as an interactive snapshot, returning-from-break flag detected, recovery-metrics confidence noted, 7-day drift visible against the 30-day baseline. None of this required pulling fresh API data; it's all from the local `baseline.json` cached on disk.*
 
 ## Why this exists / How it's different
 
@@ -66,7 +66,7 @@ cp profile.example.md ~/.garmin-mcp/profile.md
 $EDITOR ~/.garmin-mcp/profile.md
 ```
 
-The template carries `[auto]` / `[user]` / `[default — refine]` / `[historical]` markers — keep them. They're load-bearing for `propose_profile_update()`, which refuses to overwrite `[auto]` fields because those refresh by re-running `garmin-mcp-baseline`, not by hand.
+The template carries `[auto]` / `[user]` / `[default — refine]` / `[historical]` markers, keep them. They're load-bearing for `propose_profile_update()`, which refuses to overwrite `[auto]` fields because those refresh by re-running `garmin-mcp-baseline`, not by hand.
 
 ### 5. Wire up Claude Desktop
 
@@ -109,13 +109,13 @@ Restart Claude Desktop. You should see "garmin" listed in the tool selector.
 - *"How were my runs this week? Any concerning patterns?"*
 - *"My HRV has been low. Walk me through what Garmin is showing and whether I should back off."*
 - *"Compare my sleep over the last 7 days. Is my body battery recovering properly?"*
-- *"Look at my training readiness today and my last activity — should I do the planned hard run, or swap it for a recovery day?"*
+- *"Look at my training readiness today and my last activity, should I do the planned hard run, or swap it for a recovery day?"*
 
 The point is conversational continuity. Claude can call several tools in one turn, hold the data in context alongside your profile and baseline, and reason across them.
 
 ## Why I built this on `python-garminconnect` and not `garth`
 
-Originally planned to use [`garth`](https://github.com/matin/garth), the most popular Python client for Garmin. Mid-build I checked the repo and found garth was deprecated as of early 2026 — Garmin changed their auth flow and the maintainer stepped away. The same author then released `garth-mcp-server` on PyPI in February 2026, but that inherits the same broken auth.
+Originally planned to use [`garth`](https://github.com/matin/garth), the most popular Python client for Garmin. Mid-build I checked the repo and found garth was deprecated as of early 2026, Garmin changed their auth flow and the maintainer stepped away. The same author then released `garth-mcp-server` on PyPI in February 2026, but that inherits the same broken auth.
 
 `python-garminconnect` (v0.3.x, late 2025) replaced its `garth` dependency with a native auth engine that uses TLS impersonation (`curl_cffi`) to bypass Garmin's Cloudflare blocking. It's actively maintained and currently the working unofficial path.
 
@@ -126,7 +126,7 @@ The lesson for the portfolio: when picking a dependency for a niche, reverse-eng
 This uses Garmin's *internal* mobile API, not their public Health API. That means:
 
 - Garmin can change or block it at any time without notice.
-- It's against Garmin's TOS to scrape Connect for commercial purposes — this is a personal-use tool only.
+- It's against Garmin's TOS to scrape Connect for commercial purposes, this is a personal-use tool only.
 - If your account gets flagged, you may need to log in via the official app to clear it.
 
 For commercial / production use, register for the [Garmin Health API](https://developer.garmin.com/gc-developer-program/health-api/), which is the supported path.
