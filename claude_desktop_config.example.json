@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "garmin": {
+      "command": "/Users/YOUR_USERNAME/path/to/garmin-mcp/.venv/bin/garmin-mcp-server"
+    }
+  }
+}

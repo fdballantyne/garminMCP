@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# IDE
+.vscode/
+.idea/
+.cursor/
+
+# OS
+.DS_Store
+
+# Environment
+.env
+
+# Garmin tokens — never commit these, they're auth credentials
+garmin_tokens.json
+.garminconnect/
+
+# Local-only probe script and original dist archive
+scratch_probe.py
+garmin-mcp.zip
+.pytest_cache/

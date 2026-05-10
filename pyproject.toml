@@ -1,0 +1,29 @@
+[project]
+name = "garmin-mcp"
+version = "0.1.0"
+description = "MCP server for conversational analysis of your Garmin Connect data with Claude"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Finn", email = "you@example.com" }]
+license = { text = "MIT" }
+keywords = ["mcp", "garmin", "claude", "fitness", "model-context-protocol"]
+
+dependencies = [
+    # MCP SDK — bundled FastMCP lives at mcp.server.fastmcp
+    "mcp[cli]>=1.27.0",
+    # Garmin Connect client — replaces deprecated `garth`, native auth + Cloudflare bypass
+    "garminconnect>=0.3.3",
+]
+
+[project.scripts]
+# `garmin-mcp-login` runs the one-off auth flow
+garmin-mcp-login = "auth:main"
+# `garmin-mcp-server` is what Claude Desktop launches
+garmin-mcp-server = "server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["auth.py", "server.py", "formatters.py"]

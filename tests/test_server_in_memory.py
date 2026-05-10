@@ -1,0 +1,125 @@
+"""
+Exercise tools through MCP's in-memory transport, with the Garmin client
+mocked at the module boundary (`server._client`).
+
+This is the real round-trip: the FastMCP server is connected to a ClientSession
+via in-memory anyio streams, so we go through the JSON-RPC encode/decode path
+and the FastMCP tool dispatcher — without spawning a subprocess or talking
+to Garmin.
+"""
+
+from __future__ import annotations
+
+import pytest
+from mcp.shared.memory import create_connected_server_and_client_session
+
+
+pytestmark = pytest.mark.anyio
+
+
+async def _list_tool_names(server):
+    async with create_connected_server_and_client_session(server.mcp) as session:
+        result = await session.list_tools()
+        return [t.name for t in result.tools]
+
+
+async def _call(server, name, arguments=None):
+    async with create_connected_server_and_client_session(server.mcp) as session:
+        result = await session.call_tool(name, arguments or {})
+        # FastMCP packs string returns into TextContent blocks.
+        assert result.content, f"empty content for {name}"
+        return result.content[0].text
+
+
+async def test_all_seven_tools_registered(server_with_fake_client):
+    names = await _list_tool_names(server_with_fake_client)
+    expected = {
+        "get_recent_activities",
+        "get_activity_by_date",
+        "get_sleep",
+        "get_daily_stats",
+        "get_hrv",
+        "get_training_readiness",
+        "get_week_summary",
+    }
+    assert set(names) == expected
+
+
+async def test_get_recent_activities(server_with_fake_client, fake_garmin):
+    text = await _call(server_with_fake_client, "get_recent_activities", {"limit": 3})
+    assert "Morning run" in text
+    fake_garmin.get_activities.assert_called_once_with(0, 3)
+
+
+async def test_get_recent_activities_clamps_limit(server_with_fake_client, fake_garmin):
+    """Audit note: `limit` is silently clamped to [1, 20]."""
+    await _call(server_with_fake_client, "get_recent_activities", {"limit": 999})
+    fake_garmin.get_activities.assert_called_with(0, 20)
+
+
+async def test_get_activity_by_date(server_with_fake_client, fake_garmin):
+    text = await _call(
+        server_with_fake_client, "get_activity_by_date", {"activity_date": "2026-05-09"}
+    )
+    assert "Morning run" in text
+    # Tool calls library with same date for both start + end.
+    fake_garmin.get_activities_by_date.assert_called_once_with("2026-05-09", "2026-05-09")
+
+
+async def test_get_sleep_default_today(server_with_fake_client, fake_garmin):
+    text = await _call(server_with_fake_client, "get_sleep")
+    assert "Sleep on 2026-05-10" in text
+    # Should be called with *some* ISO date (today).
+    args, _ = fake_garmin.get_sleep_data.call_args
+    assert len(args[0]) == 10 and args[0][4] == "-"
+
+
+async def test_get_daily_stats(server_with_fake_client):
+    text = await _call(
+        server_with_fake_client, "get_daily_stats", {"target_date": "2026-05-10"}
+    )
+    assert "9421" in text
+    assert "52 bpm" in text
+
+
+async def test_get_hrv(server_with_fake_client):
+    text = await _call(server_with_fake_client, "get_hrv", {"target_date": "2026-05-10"})
+    assert "BALANCED" in text
+
+
+async def test_get_training_readiness(server_with_fake_client):
+    text = await _call(
+        server_with_fake_client, "get_training_readiness", {"target_date": "2026-05-10"}
+    )
+    assert "72/100" in text
+
+
+async def test_get_week_summary_makes_14_calls(server_with_fake_client, fake_garmin):
+    """7 days × (user_summary + sleep) = 14 sequential calls. Audit note."""
+    text = await _call(server_with_fake_client, "get_week_summary")
+    assert "7-day summary" in text
+    assert fake_garmin.get_user_summary.call_count == 7
+    assert fake_garmin.get_sleep_data.call_count == 7
+
+
+async def test_tool_returns_error_string_on_api_failure(server_with_fake_client, fake_garmin):
+    """Errors from the Garmin client come back as strings, not protocol errors."""
+    fake_garmin.get_sleep_data.side_effect = RuntimeError("token expired")
+    text = await _call(server_with_fake_client, "get_sleep", {"target_date": "2026-05-10"})
+    assert "Error calling Garmin" in text
+    assert "token expired" in text
+
+
+async def test_no_token_file_surfaces_clear_error(monkeypatch, tmp_path):
+    """If there's no cached token and no pre-set client, _get_client raises a useful message."""
+    import server as srv
+
+    monkeypatch.setattr(srv, "TOKEN_DIR", tmp_path / "nonexistent")
+    monkeypatch.setattr(srv, "_client", None)
+
+    # Calling a tool through the in-memory transport: the RuntimeError surfaces
+    # as a tool-error result (because raise_exceptions=False by default).
+    async with create_connected_server_and_client_session(srv.mcp) as session:
+        result = await session.call_tool("get_sleep", {"target_date": "2026-05-10"})
+        assert result.isError
+        assert "garmin-mcp-login" in result.content[0].text.lower()

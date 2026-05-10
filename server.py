@@ -1,0 +1,235 @@
+"""
+Garmin MCP server.
+
+Exposes Garmin Connect data as MCP tools that Claude can call. Communicates
+with Claude Desktop over stdio (JSON-RPC on stdin/stdout).
+
+Auth model:
+  - This server NEVER sees your password.
+  - It reads cached OAuth tokens from ~/.garminconnect/garmin_tokens.json,
+    which were written by the one-off `garmin-mcp-login` script.
+  - If the token file is missing, every tool returns a clear "run login first"
+    error instead of crashing.
+
+Design notes:
+  - We lazy-init the Garmin client on first tool call. Constructing it at
+    import time means a missing token file kills the whole server before
+    Claude can even render an error.
+  - Each tool catches errors and returns them as strings. MCP tools that
+    raise exceptions get translated to opaque protocol errors; returning
+    a string lets Claude actually see what went wrong and explain it to you.
+  - All distance/duration units are SI in the API (meters, seconds). The
+    formatters do the human conversion.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+from mcp.server.fastmcp import FastMCP
+
+import formatters
+
+# --- logging ---------------------------------------------------------------
+# IMPORTANT: stdio servers MUST NOT log to stdout — that's the protocol channel.
+# Log to stderr so Claude Desktop captures it in the MCP log viewer without
+# corrupting JSON-RPC frames.
+logging.basicConfig(
+    level=os.environ.get("GARMIN_MCP_LOG_LEVEL", "INFO"),
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    stream=sys.stderr,
+)
+log = logging.getLogger("garmin-mcp")
+
+
+# --- MCP server instance ---------------------------------------------------
+mcp = FastMCP("garmin")
+
+TOKEN_DIR = Path.home() / ".garminconnect"
+_client: Any = None  # lazy singleton
+
+
+def _get_client():
+    """Lazy-init the Garmin client; cache after first call."""
+    global _client
+    if _client is not None:
+        return _client
+
+    if not (TOKEN_DIR / "garmin_tokens.json").exists():
+        raise RuntimeError(
+            f"No Garmin tokens found at {TOKEN_DIR}. "
+            "Run `garmin-mcp-login` once to authenticate."
+        )
+
+    # Local import — keeps server importable even if garminconnect is broken,
+    # which makes debugging the *server* itself much easier.
+    from garminconnect import Garmin
+
+    log.info("Loading cached Garmin tokens from %s", TOKEN_DIR)
+    client = Garmin()
+    client.login(str(TOKEN_DIR))  # passing dir = "load token, don't prompt"
+    _client = client
+    log.info("Authenticated as %s", client.full_name)
+    return client
+
+
+def _today_iso() -> str:
+    return date.today().isoformat()
+
+
+def _safe_call(fn, *args, **kwargs) -> str | Any:
+    """
+    Wrap a Garmin API call. Returns the raw result on success, or a
+    user-readable error string on failure. We intentionally return strings
+    rather than raising — see module docstring.
+    """
+    try:
+        return fn(*args, **kwargs)
+    except Exception as e:  # noqa: BLE001 — we want a catch-all here
+        log.exception("Garmin API error in %s", fn.__name__)
+        return f"Error calling Garmin: {type(e).__name__}: {e}"
+
+
+# --- tools -----------------------------------------------------------------
+
+@mcp.tool()
+def get_recent_activities(limit: int = 5) -> str:
+    """
+    Get the most recent activities (runs, rides, lifts, etc.) from Garmin Connect.
+
+    Args:
+        limit: How many activities to return (1-20). Default 5.
+    """
+    limit = max(1, min(int(limit), 20))
+    client = _get_client()
+    result = _safe_call(client.get_activities, 0, limit)
+    if isinstance(result, str):
+        return result
+    return formatters.format_activity_list(result)
+
+
+@mcp.tool()
+def get_activity_by_date(activity_date: str) -> str:
+    """
+    Get all activities for a specific date.
+
+    Args:
+        activity_date: ISO date, e.g. '2026-05-09'.
+    """
+    client = _get_client()
+    result = _safe_call(client.get_activities_by_date, activity_date, activity_date)
+    if isinstance(result, str):
+        return result
+    return formatters.format_activity_list(result)
+
+
+@mcp.tool()
+def get_sleep(target_date: str | None = None) -> str:
+    """
+    Get sleep data for a given date (defaults to today, which usually shows last night).
+
+    Args:
+        target_date: ISO date, e.g. '2026-05-10'. Omit for today.
+    """
+    target_date = target_date or _today_iso()
+    client = _get_client()
+    result = _safe_call(client.get_sleep_data, target_date)
+    if isinstance(result, str):
+        return result
+    return formatters.format_sleep(result)
+
+
+@mcp.tool()
+def get_daily_stats(target_date: str | None = None) -> str:
+    """
+    Get daily summary: steps, resting HR, body battery, stress.
+
+    Args:
+        target_date: ISO date. Omit for today.
+    """
+    target_date = target_date or _today_iso()
+    client = _get_client()
+    result = _safe_call(client.get_user_summary, target_date)
+    if isinstance(result, str):
+        return result
+    return formatters.format_daily_stats(result)
+
+
+@mcp.tool()
+def get_hrv(target_date: str | None = None) -> str:
+    """
+    Get HRV (heart rate variability) data for a given date.
+
+    Args:
+        target_date: ISO date. Omit for today.
+    """
+    target_date = target_date or _today_iso()
+    client = _get_client()
+    result = _safe_call(client.get_hrv_data, target_date)
+    if isinstance(result, str):
+        return result
+    return formatters.format_hrv(result)
+
+
+@mcp.tool()
+def get_training_readiness(target_date: str | None = None) -> str:
+    """
+    Get Garmin's Training Readiness score, which combines sleep, HRV,
+    recovery time, and acute load into a single 0–100 number.
+
+    Args:
+        target_date: ISO date. Omit for today.
+    """
+    target_date = target_date or _today_iso()
+    client = _get_client()
+    result = _safe_call(client.get_training_readiness, target_date)
+    if isinstance(result, str):
+        return result
+    return formatters.format_training_readiness(result)
+
+
+@mcp.tool()
+def get_week_summary() -> str:
+    """
+    Get a 7-day rollup: each day's steps, sleep duration, resting HR, and
+    body battery range. Useful for 'how was my week' style questions.
+    """
+    client = _get_client()
+    today = date.today()
+    rows = []
+    for i in range(7):
+        d = (today - timedelta(days=i)).isoformat()
+        stats = _safe_call(client.get_user_summary, d)
+        if isinstance(stats, str):
+            rows.append(f"{d}: (error: {stats})")
+            continue
+        sleep = _safe_call(client.get_sleep_data, d)
+        sleep_dto = (sleep or {}).get("dailySleepDTO", {}) if isinstance(sleep, dict) else {}
+        sleep_s = sleep_dto.get("sleepTimeSeconds")
+        sleep_h = f"{sleep_s / 3600:.1f}h" if sleep_s else "—"
+
+        rows.append(
+            f"{d}: steps {stats.get('totalSteps') or '—'} • "
+            f"RHR {stats.get('restingHeartRate') or '—'} • "
+            f"sleep {sleep_h} • "
+            f"BB {stats.get('bodyBatteryLowestValue') or '—'}→{stats.get('bodyBatteryHighestValue') or '—'} • "
+            f"stress {stats.get('averageStressLevel') or '—'}"
+        )
+    return "**7-day summary**\n" + "\n".join(rows)
+
+
+# --- entrypoint ------------------------------------------------------------
+
+def main() -> None:
+    """Entrypoint for `garmin-mcp-server`. Runs over stdio."""
+    log.info("Starting Garmin MCP server")
+    mcp.run()  # default transport is stdio when launched without args
+
+
+if __name__ == "__main__":
+    main()
