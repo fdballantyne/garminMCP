@@ -31,9 +31,10 @@ async def _call(server, name, arguments=None):
         return result.content[0].text
 
 
-async def test_all_seven_tools_registered(server_with_fake_client):
+async def test_all_tools_registered(server_with_fake_client):
     names = await _list_tool_names(server_with_fake_client)
     expected = {
+        "get_user_context",
         "get_recent_activities",
         "get_activity_by_date",
         "get_sleep",
@@ -100,6 +101,30 @@ async def test_get_week_summary_makes_14_calls(server_with_fake_client, fake_gar
     assert "7-day summary" in text
     assert fake_garmin.get_user_summary.call_count == 7
     assert fake_garmin.get_sleep_data.call_count == 7
+
+
+async def test_get_user_context_missing_profile(monkeypatch, tmp_path, server_with_fake_client):
+    """No profile file → returns the helpful onboarding message, not an error."""
+    import server as srv
+
+    monkeypatch.setattr(srv, "PROFILE_PATH", tmp_path / "profile.md")
+    text = await _call(server_with_fake_client, "get_user_context")
+    assert "No profile configured" in text
+    assert "setup_interview.md" in text
+    assert "profile.example.md" in text
+
+
+async def test_get_user_context_returns_file_contents(monkeypatch, tmp_path, server_with_fake_client):
+    """Profile present → returns its raw text verbatim."""
+    import server as srv
+
+    profile = tmp_path / "profile.md"
+    profile.write_text("# Training Context — Test\n\nPhase: [user] base\n", encoding="utf-8")
+    monkeypatch.setattr(srv, "PROFILE_PATH", profile)
+
+    text = await _call(server_with_fake_client, "get_user_context")
+    assert "Training Context — Test" in text
+    assert "Phase: [user] base" in text
 
 
 async def test_tool_returns_error_string_on_api_failure(server_with_fake_client, fake_garmin):

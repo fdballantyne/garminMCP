@@ -51,6 +51,7 @@ log = logging.getLogger("garmin-mcp")
 mcp = FastMCP("garmin")
 
 TOKEN_DIR = Path.home() / ".garminconnect"
+PROFILE_PATH = Path.home() / ".garmin-mcp" / "profile.md"
 _client: Any = None  # lazy singleton
 
 
@@ -96,6 +97,25 @@ def _safe_call(fn, *args, **kwargs) -> str | Any:
 
 
 # --- tools -----------------------------------------------------------------
+
+@mcp.tool()
+def get_user_context() -> str:
+    """
+    Returns the user's training context: goals, current phase, baselines,
+    training rules, and how they want to be coached. Call this FIRST in any
+    conversation that involves interpreting workout or health data — the same
+    numbers mean very different things in a base-build vs taper week, for
+    someone in a cut vs maintenance, etc. Without this context, your analysis
+    will be generic. Cheap call (<1ms file read), no rate limit.
+    """
+    if not PROFILE_PATH.exists():
+        return (
+            "No profile configured. Run the setup interview "
+            "(paste setup_interview.md into a Claude conversation) or copy "
+            "profile.example.md to ~/.garmin-mcp/profile.md and edit."
+        )
+    return PROFILE_PATH.read_text(encoding="utf-8")
+
 
 @mcp.tool()
 def get_recent_activities(limit: int = 5) -> str:

@@ -16,6 +16,8 @@ Working on macOS with Claude Desktop. Built on the unofficial Garmin Connect API
 
 ## Setup
 
+*Setup is ~10 minutes. The profile step (3) is the difference between Claude reading numbers at you and Claude actually understanding your training — don't skip it.*
+
 ### 1. Install
 
 ```bash
@@ -34,7 +36,29 @@ garmin-mcp-login
 
 You'll be prompted for your Garmin Connect email and password (and an MFA code if you have it on). Tokens are cached at `~/.garminconnect/garmin_tokens.json` and auto-refresh from there. **The MCP server itself never sees your password.**
 
-### 3. Wire up Claude Desktop
+### 3. Build your training profile
+
+This is the step that turns the project from a Garmin data wrapper into a personalised coaching context system. Two paths — pick one:
+
+**Path A: auto-derive baselines + interview (recommended)**
+
+```bash
+garmin-mcp-baseline
+```
+
+That writes `~/.garmin-mcp/baseline.json` with auto-derived stats from your last 7/30/90 days: resting HR, HRV, sleep, weekly volume, dominant activity types, VO2 max, body battery range. Then open a Claude conversation and paste the contents of [`setup_interview.md`](setup_interview.md). The interview reads your baseline, asks you the things the watch can't see (goals, phase, training rules, coaching preferences), and writes a complete `~/.garmin-mcp/profile.md`. *(In v0.3 this becomes a `/setup_interview` slash command — for now it's a paste.)*
+
+**Path B: hand-edit the template**
+
+```bash
+mkdir -p ~/.garmin-mcp
+cp profile.example.md ~/.garmin-mcp/profile.md
+$EDITOR ~/.garmin-mcp/profile.md
+```
+
+The template carries `[auto]` / `[user]` / `[default — refine]` / `[historical]` markers — keep them. They're load-bearing for `propose_profile_update()` (v0.2), which refuses to overwrite `[auto]` fields because those refresh by re-running `garmin-mcp-baseline`, not by hand.
+
+### 4. Wire up Claude Desktop
 
 Edit `~/Library/Application Support/Claude/claude_desktop_config.json` and add:
 
@@ -54,6 +78,7 @@ Restart Claude Desktop. You should see "garmin" listed in the tool selector.
 
 | Tool | What it does |
 |---|---|
+| `get_user_context` | Reads your training profile (`~/.garmin-mcp/profile.md`). Claude is instructed to call this first in any analytical conversation. |
 | `get_recent_activities` | Last N activities (default 5) |
 | `get_activity_by_date` | All activities on a given date |
 | `get_sleep` | Sleep duration, stages, score, HRV |
