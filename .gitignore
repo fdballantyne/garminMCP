@@ -26,3 +26,4 @@ garmin_tokens.json
 scratch_probe.py
 garmin-mcp.zip
 .pytest_cache/
+.claude/worktrees/
